@@ -3171,10 +3171,6 @@ static drmp3_bool32 drmp3_init_internal(drmp3* pMP3, drmp3_read_proc onRead, drm
                 }
 
                 pMP3->streamLength = (drmp3_uint64)streamLen;
-
-                if (pMP3->memory.pData != NULL) {
-                    pMP3->memory.dataSize = (size_t)pMP3->streamLength;
-                }
             } else {
                 /* Failed to get the length of the stream. Trailing tags cannot be skipped. */
                 if (!onSeek(pUserData, 0, DRMP3_SEEK_SET)) {
@@ -4482,6 +4478,7 @@ static void drmp3_reset(drmp3* pMP3)
     pMP3->pcmFramesConsumedInMP3Frame = 0;
     pMP3->pcmFramesRemainingInMP3Frame = 0;
     pMP3->currentPCMFrame = 0;
+    pMP3->dataConsumed = 0;
     pMP3->dataSize = 0;
     pMP3->atEnd = DRMP3_FALSE;
     drmp3dec_init(&pMP3->decoder);
