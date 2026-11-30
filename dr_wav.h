@@ -6014,7 +6014,6 @@ DRWAV_API drwav_uint64 drwav_read_pcm_frames_le(drwav* pWav, drwav_uint64 frames
 {
     drwav_uint32 bytesPerFrame;
     drwav_uint64 bytesToRead;   /* Intentionally uint64 instead of size_t so we can do a check that we're not reading too much on 32-bit builds. */
-    drwav_uint64 framesRemainingInFile;
 
     if (pWav == NULL || framesToRead == 0) {
         return 0;
@@ -6025,14 +6024,18 @@ DRWAV_API drwav_uint64 drwav_read_pcm_frames_le(drwav* pWav, drwav_uint64 frames
         return 0;
     }
 
-    framesRemainingInFile = pWav->totalPCMFrameCount - pWav->readCursorInPCMFrames;
-    if (framesToRead > framesRemainingInFile) {
-        framesToRead = framesRemainingInFile;
-    }
-
     bytesPerFrame = drwav_get_bytes_per_pcm_frame(pWav);
     if (bytesPerFrame == 0) {
         return 0;
+    }
+
+    /* Clamp by bytesRemaining so the cursor stays consistent with the raw read path
+       and tail corruptions don't prematurely end consumption of existing data. */
+    {
+        drwav_uint64 maxFramesFromBytes = pWav->bytesRemaining / bytesPerFrame;
+        if (framesToRead > maxFramesFromBytes) {
+            framesToRead = maxFramesFromBytes;
+        }
     }
 
     /* Don't try to read more samples than can potentially fit in the output buffer. */
@@ -6222,10 +6225,17 @@ DRWAV_API drwav_bool32 drwav_seek_to_pcm_frame(drwav* pWav, drwav_uint64 targetF
             return DRWAV_FALSE; /* Not able to calculate offset. */
         }
 
+        /* Sync readCursorInPCMFrames from bytesRemaining so all read entry
+           points share a consistent view of the current position. */
+        pWav->readCursorInPCMFrames = (pWav->dataChunkDataSize - pWav->bytesRemaining) / bytesPerFrame;
+
+        /* No-op: already at the target frame. */
+        if (targetFrameIndex == pWav->readCursorInPCMFrames) {
+            return DRWAV_TRUE;
+        }
+
         currentBytePos = pWav->dataChunkDataSize - pWav->bytesRemaining;
         targetBytePos  = targetFrameIndex * bytesPerFrame;
-
-        pWav->readCursorInPCMFrames = currentBytePos / bytesPerFrame;
 
         if (currentBytePos < targetBytePos) {
             /* Offset forwards. */
