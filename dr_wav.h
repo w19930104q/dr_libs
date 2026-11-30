@@ -2061,13 +2061,21 @@ DRWAV_PRIVATE drwav_bool32 drwav__seek_from_start(drwav_seek_proc onSeek, drwav_
 DRWAV_PRIVATE size_t drwav__on_read(drwav_read_proc onRead, void* pUserData, void* pBufferOut, size_t bytesToRead, drwav_uint64* pCursor)
 {
     size_t bytesRead;
+    size_t totalBytesRead = 0;
 
     DRWAV_ASSERT(onRead != NULL);
     DRWAV_ASSERT(pCursor != NULL);
 
-    bytesRead = onRead(pUserData, pBufferOut, bytesToRead);
-    *pCursor += bytesRead;
-    return bytesRead;
+    while (totalBytesRead < bytesToRead) {
+        bytesRead = onRead(pUserData, (drwav_uint8*)pBufferOut + totalBytesRead, bytesToRead - totalBytesRead);
+        if (bytesRead == 0) {
+            break;
+        }
+        totalBytesRead += bytesRead;
+        *pCursor += bytesRead;
+    }
+
+    return totalBytesRead;
 }
 
 #if 0

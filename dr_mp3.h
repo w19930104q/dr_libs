@@ -2678,6 +2678,20 @@ static size_t drmp3__on_read(drmp3* pMP3, void* pBufferOut, size_t bytesToRead)
     return bytesRead;
 }
 
+/* Helper to read an exact number of bytes with retry for short reads. Used during initialization. */
+static size_t drmp3__on_read_retry(drmp3_read_proc onRead, void* pUserData, void* pBufferOut, size_t bytesToRead)
+{
+    size_t totalBytesRead = 0;
+    while (totalBytesRead < bytesToRead) {
+        size_t bytesRead = onRead(pUserData, (drmp3_uint8*)pBufferOut + totalBytesRead, bytesToRead - totalBytesRead);
+        if (bytesRead == 0) {
+            break;
+        }
+        totalBytesRead += bytesRead;
+    }
+    return totalBytesRead;
+}
+
 static size_t drmp3__on_read_clamped(drmp3* pMP3, void* pBufferOut, size_t bytesToRead)
 {
     DRMP3_ASSERT(pMP3         != NULL);
@@ -3023,7 +3037,7 @@ static drmp3_bool32 drmp3_init_internal(drmp3* pMP3, drmp3_read_proc onRead, drm
                     if (streamLen > 128 && streamEndOffset >= INT_MIN + 128) {
                         char id3[3];
                         if (onSeek(pUserData, streamEndOffset - 128, DRMP3_SEEK_END)) {
-                            if (onRead(pUserData, id3, 3) == 3 && id3[0] == 'T' && id3[1] == 'A' && id3[2] == 'G') {
+                            if (drmp3__on_read_retry(onRead, pUserData, id3, 3) == 3 && id3[0] == 'T' && id3[1] == 'A' && id3[2] == 'G') {
                                 /* We have an ID3v1 tag. */
                                 streamEndOffset -= 128;
                                 streamLen       -= 128;
@@ -3033,7 +3047,7 @@ static drmp3_bool32 drmp3_init_internal(drmp3* pMP3, drmp3_read_proc onRead, drm
                                     drmp3_uint8 tag[128];
                                     tag[0] = 'T'; tag[1] = 'A'; tag[2] = 'G';
 
-                                    if (onRead(pUserData, tag + 3, 125) == 125) {
+                                    if (drmp3__on_read_retry(onRead, pUserData, tag + 3, 125) == 125) {
                                         drmp3__on_meta(pMP3, DRMP3_METADATA_TYPE_ID3V1, tag, 128);
                                     }
                                 }
@@ -3052,7 +3066,7 @@ static drmp3_bool32 drmp3_init_internal(drmp3* pMP3, drmp3_read_proc onRead, drm
                         drmp3_uint8 ape[32];   /* The footer. */
 
                         if (onSeek(pUserData, streamEndOffset - 32, DRMP3_SEEK_END)) {
-                            if (onRead(pUserData, ape, 32) == 32 && ape[0] == 'A' && ape[1] == 'P' && ape[2] == 'E' && ape[3] == 'T' && ape[4] == 'A' && ape[5] == 'G' && ape[6] == 'E' && ape[7] == 'X') {
+                            if (drmp3__on_read_retry(onRead, pUserData, ape, 32) == 32 && ape[0] == 'A' && ape[1] == 'P' && ape[2] == 'E' && ape[3] == 'T' && ape[4] == 'A' && ape[5] == 'G' && ape[6] == 'E' && ape[7] == 'X') {
                                 drmp3_uint32 apeVersion;
                                 drmp3_uint32 tagSize;
                                 drmp3_int64 totalTagSize;
@@ -3089,7 +3103,7 @@ static drmp3_bool32 drmp3_init_internal(drmp3* pMP3, drmp3_read_proc onRead, drm
                                             
                                             pTagData = (drmp3_uint8*)drmp3_malloc(apeTagSize, pAllocationCallbacks);
                                             if (pTagData != NULL) {
-                                                if (onRead(pUserData, pTagData, apeTagSize) == apeTagSize) {
+                                                if (drmp3__on_read_retry(onRead, pUserData, pTagData, apeTagSize) == apeTagSize) {
                                                     drmp3__on_meta(pMP3, DRMP3_METADATA_TYPE_APE, pTagData, apeTagSize);
                                                 }
 
@@ -3111,7 +3125,7 @@ static drmp3_bool32 drmp3_init_internal(drmp3* pMP3, drmp3_read_proc onRead, drm
                         drmp3_uint8 footer[15];
                         
                         if (onSeek(pUserData, streamEndOffset - (int)sizeof(footer), DRMP3_SEEK_END)) {
-                            if (onRead(pUserData, footer, sizeof(footer)) == sizeof(footer) && DRMP3_CMP_MEMORY(footer + 6, "LYRICS200", 9) == 0) {
+                            if (drmp3__on_read_retry(onRead, pUserData, footer, sizeof(footer)) == sizeof(footer) && DRMP3_CMP_MEMORY(footer + 6, "LYRICS200", 9) == 0) {
                                 drmp3_uint32 tagSize = 0;
                                 drmp3_uint32 totalTagSize;
                                 int i;
@@ -3132,7 +3146,7 @@ static drmp3_bool32 drmp3_init_internal(drmp3* pMP3, drmp3_read_proc onRead, drm
 
                                     tagOffset = streamEndOffset - (int)totalTagSize;
                                     if (onSeek(pUserData, tagOffset, DRMP3_SEEK_END)) {
-                                        if (onRead(pUserData, header, sizeof(header)) == sizeof(header) && DRMP3_CMP_MEMORY(header, "LYRICSBEGIN", sizeof(header)) == 0) {
+                                        if (drmp3__on_read_retry(onRead, pUserData, header, sizeof(header)) == sizeof(header) && DRMP3_CMP_MEMORY(header, "LYRICSBEGIN", sizeof(header)) == 0) {
                                             streamEndOffset = tagOffset;
                                             streamLen -= totalTagSize;
 
@@ -3144,7 +3158,7 @@ static drmp3_bool32 drmp3_init_internal(drmp3* pMP3, drmp3_read_proc onRead, drm
                                                 if (pTagData != NULL) {
                                                     DRMP3_COPY_MEMORY(pTagData, header, sizeof(header));
 
-                                                    if (onRead(pUserData, pTagData + sizeof(header), totalTagSize - sizeof(header)) == totalTagSize - sizeof(header)) {
+                                                    if (drmp3__on_read_retry(onRead, pUserData, pTagData + sizeof(header), totalTagSize - sizeof(header)) == totalTagSize - sizeof(header)) {
                                                         drmp3__on_meta(pMP3, DRMP3_METADATA_TYPE_LYRICS3V2, pTagData, totalTagSize);
                                                     }
 
@@ -3194,7 +3208,7 @@ static drmp3_bool32 drmp3_init_internal(drmp3* pMP3, drmp3_read_proc onRead, drm
     #if 1
     {
         char header[10];
-        if (onRead(pUserData, header, 10) == 10) {
+        if (drmp3__on_read_retry(onRead, pUserData, header, 10) == 10) {
             if (header[0] == 'I' && header[1] == 'D' && header[2] == '3') {
                 drmp3_uint32 tagSize =
                     (((drmp3_uint32)header[6] & 0x7F) << 21) |
@@ -3214,7 +3228,7 @@ static drmp3_bool32 drmp3_init_internal(drmp3* pMP3, drmp3_read_proc onRead, drm
                     if (pTagData != NULL) {
                         DRMP3_COPY_MEMORY(pTagData, header, 10);
 
-                        if (onRead(pUserData, pTagData + 10, tagSize) == tagSize) {
+                        if (drmp3__on_read_retry(onRead, pUserData, pTagData + 10, tagSize) == tagSize) {
                             drmp3__on_meta(pMP3, DRMP3_METADATA_TYPE_ID3V2, pTagData, tagSizeWithHeader);
                         }
 
@@ -3236,7 +3250,7 @@ static drmp3_bool32 drmp3_init_internal(drmp3* pMP3, drmp3_read_proc onRead, drm
                                 bytesToRead = sizeof(discard);
                             }
 
-                            if (onRead(pUserData, discard, bytesToRead) != bytesToRead) {
+                            if (drmp3__on_read_retry(onRead, pUserData, discard, bytesToRead) != bytesToRead) {
                                 return DRMP3_FALSE; /* Failed to read data. */
                             }
 

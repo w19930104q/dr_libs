@@ -6658,6 +6658,20 @@ static DRFLAC_INLINE drflac_bool32 drflac__read_and_decode_block_header(drflac_r
     return DRFLAC_TRUE;
 }
 
+/* Helper to read an exact number of bytes with retry for short reads. */
+static DRFLAC_INLINE size_t drflac__on_read_retry(drflac_read_proc onRead, void* pUserData, void* pBufferOut, size_t bytesToRead)
+{
+    size_t totalBytesRead = 0;
+    while (totalBytesRead < bytesToRead) {
+        size_t bytesRead = onRead(pUserData, (drflac_uint8*)pBufferOut + totalBytesRead, bytesToRead - totalBytesRead);
+        if (bytesRead == 0) {
+            break;
+        }
+        totalBytesRead += bytesRead;
+    }
+    return totalBytesRead;
+}
+
 static drflac_bool32 drflac__read_streaminfo(drflac_read_proc onRead, void* pUserData, drflac_streaminfo* pStreamInfo)
 {
     drflac_uint32 blockSizes;
