@@ -6848,7 +6848,7 @@ static drflac_result drflac__read_and_decode_metadata(drflac_read_proc onRead, d
         drflac_uint8 blockType = 0;
         drflac_uint32 blockSize;
         if (drflac__read_and_decode_block_header(onRead, pUserData, &isLastBlock, &blockType, &blockSize) == DRFLAC_FALSE) {
-            return DRFLAC_ERROR;
+            break;  /* Reached end of metadata or truncated stream. Stop scanning and use whatever metadata we have. */
         }
 
         runningFilePos += 4;
@@ -6873,12 +6873,31 @@ static drflac_result drflac__read_and_decode_metadata(drflac_read_proc onRead, d
                 if (onMeta) {
                     void* pRawData = drflac__malloc_from_callbacks(blockSize, pAllocationCallbacks);
                     if (pRawData == NULL) {
-                        return DRFLAC_ERROR;
+                        /* Allocation failed. Try to skip past the block. */
+                        if (onSeek != NULL) {
+                            if (!onSeek(pUserData, (int)(runningFilePos + blockSize), DRFLAC_SEEK_SET)) {
+                                isLastBlock = 1;  /* Can't seek - stop scanning. */
+                            }
+                        } else {
+                            isLastBlock = 1;
+                        }
+                        break;
                     }
 
-                    if (onRead(pUserData, pRawData, blockSize) != blockSize) {
+                    {
+                    size_t bytesRead = onRead(pUserData, pRawData, blockSize);
+                    if (bytesRead != blockSize) {
                         drflac__free_from_callbacks(pRawData, pAllocationCallbacks);
-                        return DRFLAC_ERROR;
+                        /* Failed to read the full block. Try to skip to end of block. */
+                        if (onSeek != NULL) {
+                            if (!onSeek(pUserData, (int)(runningFilePos + blockSize), DRFLAC_SEEK_SET)) {
+                                isLastBlock = 1;
+                            }
+                        } else {
+                            isLastBlock = 1;
+                        }
+                        break;
+                    }
                     }
 
                     metadata.pRawData = pRawData;
@@ -6912,7 +6931,17 @@ static drflac_result drflac__read_and_decode_metadata(drflac_read_proc onRead, d
 
                     pRawData = drflac__malloc_from_callbacks(rawDataSize, pAllocationCallbacks);
                     if (pRawData == NULL) {
-                        return DRFLAC_ERROR;
+                        /* Allocation failed. Skip the seektable and continue without it. */
+                        seektablePos  = 0;
+                        seektableSize = 0;
+                        if (onSeek != NULL) {
+                            if (!onSeek(pUserData, (int)(runningFilePos + blockSize), DRFLAC_SEEK_SET)) {
+                                isLastBlock = 1;
+                            }
+                        } else {
+                            isLastBlock = 1;
+                        }
+                        break;
                     }
 
                     /* We need to read seekpoint by seekpoint and do some processing. */
@@ -6920,8 +6949,17 @@ static drflac_result drflac__read_and_decode_metadata(drflac_read_proc onRead, d
                         drflac_seekpoint* pSeekpoint = (drflac_seekpoint*)pRawData + iSeekpoint;
 
                         if (onRead(pUserData, pSeekpoint, DRFLAC_SEEKPOINT_SIZE_IN_BYTES) != DRFLAC_SEEKPOINT_SIZE_IN_BYTES) {
-                            drflac__free_from_callbacks(pRawData, pAllocationCallbacks);
-                            return DRFLAC_ERROR;
+                            /* Failed to read a seekpoint. Discard the entire seektable and skip the block. */
+                            seektablePos  = 0;
+                            seektableSize = 0;
+                            if (onSeek != NULL) {
+                                if (!onSeek(pUserData, (int)(runningFilePos + blockSize), DRFLAC_SEEK_SET)) {
+                                    isLastBlock = 1;
+                                }
+                            } else {
+                                isLastBlock = 1;
+                            }
+                            goto seektable_done;
                         }
 
                         /* Endian swap. */
@@ -6937,6 +6975,7 @@ static drflac_result drflac__read_and_decode_metadata(drflac_read_proc onRead, d
 
                     onMeta(pUserDataMD, &metadata);
 
+                seektable_done:
                     drflac__free_from_callbacks(pRawData, pAllocationCallbacks);
                 }
             } break;
@@ -6947,9 +6986,7 @@ static drflac_result drflac__read_and_decode_metadata(drflac_read_proc onRead, d
                     /* Discard a block that cannot contain the vendor length and comment count. */
                     if (onMeta != NULL && blockSize > 0) {
                         drflac_uint8 unused[8];
-                        if (onRead(pUserData, unused, blockSize) != blockSize) {
-                            return DRFLAC_ERROR;
-                        }
+                        onRead(pUserData, unused, blockSize);  /* Best-effort read; partial data is acceptable for discard. */
                     }
 
                     break;
@@ -6963,12 +7000,31 @@ static drflac_result drflac__read_and_decode_metadata(drflac_read_proc onRead, d
 
                     pRawData = drflac__malloc_from_callbacks(blockSize, pAllocationCallbacks);
                     if (pRawData == NULL) {
-                        return DRFLAC_ERROR;
+                        /* Allocation failed. Try to skip past the block. */
+                        if (onSeek != NULL) {
+                            if (!onSeek(pUserData, (int)(runningFilePos + blockSize), DRFLAC_SEEK_SET)) {
+                                isLastBlock = 1;
+                            }
+                        } else {
+                            isLastBlock = 1;
+                        }
+                        break;
                     }
 
-                    if (onRead(pUserData, pRawData, blockSize) != blockSize) {
+                    {
+                    size_t vorbisBytesRead = onRead(pUserData, pRawData, blockSize);
+                    if (vorbisBytesRead != blockSize) {
                         drflac__free_from_callbacks(pRawData, pAllocationCallbacks);
-                        return DRFLAC_ERROR;
+                        /* Failed to read the full block. Try to skip to end of block. */
+                        if (onSeek != NULL) {
+                            if (!onSeek(pUserData, (int)(runningFilePos + blockSize), DRFLAC_SEEK_SET)) {
+                                isLastBlock = 1;
+                            }
+                        } else {
+                            isLastBlock = 1;
+                        }
+                        break;
+                    }
                     }
 
                     metadata.pRawData = pRawData;
@@ -7339,7 +7395,14 @@ static drflac_result drflac__read_and_decode_metadata(drflac_read_proc onRead, d
                     drflac__free_from_callbacks(pPictureData, pAllocationCallbacks);
 
                     if (result != DRFLAC_SUCCESS) {
-                        return result;
+                        /* Failed to read this picture block. Try to skip to end of block. */
+                        if (onSeek != NULL) {
+                            if (!onSeek(pUserData, (int)(runningFilePos + blockSize), DRFLAC_SEEK_SET)) {
+                                isLastBlock = 1;
+                            }
+                        } else {
+                            isLastBlock = 1;
+                        }
                     }
                 }
             } break;
@@ -7351,7 +7414,8 @@ static drflac_result drflac__read_and_decode_metadata(drflac_read_proc onRead, d
 
                     /* Padding doesn't have anything meaningful in it, so just skip over it, but make sure the caller is aware of it by firing the callback. */
                     if (!onSeek(pUserData, blockSize, DRFLAC_SEEK_CUR)) {
-                        return DRFLAC_BAD_SEEK;
+                        /* Seek failed - can't skip this padding block. Stop scanning. */
+                        isLastBlock = 1;
                     } else {
                         onMeta(pUserDataMD, &metadata);
                     }
@@ -7374,13 +7438,24 @@ static drflac_result drflac__read_and_decode_metadata(drflac_read_proc onRead, d
                     if (pRawData != NULL) {
                         if (onRead(pUserData, pRawData, blockSize) != blockSize) {
                             drflac__free_from_callbacks(pRawData, pAllocationCallbacks);
-                            return DRFLAC_ERROR;
+                            /* Failed to read the full block. Try to skip to end of block. */
+                            if (onSeek != NULL) {
+                                if (!onSeek(pUserData, (int)(runningFilePos + blockSize), DRFLAC_SEEK_SET)) {
+                                    isLastBlock = 1;
+                                }
+                            } else {
+                                isLastBlock = 1;
+                            }
+                            break;
                         }
                     } else {
                         /* Allocation failed. We need to seek past the block. */
                         if (!onSeek(pUserData, blockSize, DRFLAC_SEEK_CUR)) {
-                            return DRFLAC_ERROR;
+                            /* Can't seek past the block. Stop scanning. */
+                            isLastBlock = 1;
+                            break;
                         }
+                        break;  /* No pRawData, nothing to free. Skip this block. */
                     }
 
                     metadata.pRawData = pRawData;
@@ -7395,7 +7470,7 @@ static drflac_result drflac__read_and_decode_metadata(drflac_read_proc onRead, d
         /* If we're not handling metadata, just skip over the block. If we are, it will have been handled earlier in the switch statement above. */
         if (onMeta == NULL && blockSize > 0) {
             if (!onSeek(pUserData, blockSize, DRFLAC_SEEK_CUR)) {
-                return DRFLAC_BAD_SEEK;
+                isLastBlock = 1;  /* Can't seek past this block. Stop scanning. */
             }
         }
 
