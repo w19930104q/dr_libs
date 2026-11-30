@@ -6042,6 +6042,16 @@ DRWAV_API drwav_uint64 drwav_read_pcm_frames_le(drwav* pWav, drwav_uint64 frames
     }
 
     /*
+    Clamp to the frame-aligned portion of the remaining data so that a
+    short tail is never consumed. This keeps reads consistent after
+    channel transforms and ensures partial frames do not contaminate
+    the next block.
+    */
+    if (bytesToRead > pWav->bytesRemaining) {
+        bytesToRead = (pWav->bytesRemaining / bytesPerFrame) * bytesPerFrame;
+    }
+
+    /*
     Doing an explicit check here just to make it clear that we don't want to be attempt to read anything if there's no bytes to read. There
     *could* be a time where it evaluates to 0 due to overflowing.
     */
